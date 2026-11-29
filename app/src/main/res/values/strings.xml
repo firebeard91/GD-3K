@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Seal &amp; Sovereignty</string>
+    <string name="quit_title">Leave Grand Dominion?</string>
+    <string name="quit_message">Your campaign is saved at the end of every turn.</string>
+    <string name="quit_stay">Stay</string>
+    <string name="quit_leave">Quit</string>
+</resources>
