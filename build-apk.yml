@@ -1,0 +1,93 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.SS_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # Fails early with a plain list of anything missing from the repository
+      - name: Check the repository layout
+        run: |
+          missing=0
+          for f in settings.gradle build.gradle gradle.properties app/build.gradle app/debug.keystore \
+                   app/src/main/AndroidManifest.xml app/src/main/java/com/sealsovereignty/game/MainActivity.java \
+                   app/src/main/res/values/strings.xml web/index.html; do
+            if [ ! -f "$f" ]; then echo "::error::Missing file: $f"; missing=1; fi
+          done
+          if [ "$missing" = 1 ]; then
+            echo "Files in the repository:"; find . -path ./.git -prune -o -type f -print | sort | head -200
+            exit 1
+          fi
+          echo "All required files are present."
+
+      - name: Rebuild the game page from its modules (if present)
+        run: |
+          if [ -f game/build.sh ] && [ -d game/src ]; then sh game/build.sh; else echo "game/ not found: using web/index.html as committed"; fi
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Gradle is installed by this action, so the build does not need gradlew or the wrapper jar.
+      # The Android SDK comes preinstalled on GitHub's Ubuntu runners.
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Rename debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk "seal-and-sovereignty-${{ github.run_number }}-debug.apk"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: seal-and-sovereignty-debug-apk
+          path: seal-and-sovereignty-*-debug.apk
+
+      # Signed release APK and AAB, only when the four SS_* secrets are set
+      - name: Decode release keystore
+        if: env.HAS_KEY == 'true'
+        run: echo "${{ secrets.SS_KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
+
+      - name: Build signed release
+        if: env.HAS_KEY == 'true'
+        env:
+          SS_KEYSTORE_PASSWORD: ${{ secrets.SS_KEYSTORE_PASSWORD }}
+          SS_KEY_ALIAS: ${{ secrets.SS_KEY_ALIAS }}
+          SS_KEY_PASSWORD: ${{ secrets.SS_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "seal-and-sovereignty-${{ github.run_number }}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "seal-and-sovereignty-${{ github.run_number }}.aab"
+
+      - uses: actions/upload-artifact@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          name: seal-and-sovereignty-release
+          path: |
+            seal-and-sovereignty-*.apk
+            seal-and-sovereignty-*.aab
+
+      # Tagging a commit v1.0.0 (etc.) publishes a GitHub Release with the APKs attached
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            seal-and-sovereignty-*.apk
+            seal-and-sovereignty-*.aab
